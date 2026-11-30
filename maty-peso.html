@@ -196,6 +196,19 @@ const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
 const diffKeys=(a,b)=>Math.round((parseKey(b)-parseKey(a))/864e5);
 const toMin=s=>{const [h,m]=String(s||'0:0').split(':').map(Number);return (h||0)*60+(m||0)};
 const nowHM=()=>{const t=new Date();return pad(t.getHours())+':'+pad(t.getMinutes())};
+const fmtHM=m=>pad(Math.floor(m/60)%24)+':'+pad(m%60);
+const sleepMin=(wake,bed)=>(toMin(wake)-toMin(bed)+1440)%1440;
+const schedOk=(wake,bed)=>{const d=sleepMin(wake,bed);return d>=240&&d<=720};
+/* Si el horario da menos de 4 h o mas de 12 h de sueno, casi seguro hay a. m./p. m. cambiado o los campos al reves: elige la correccion mas cercana a 8 h con hora de dormir de noche. */
+function fixSchedule(wake,bed){
+  if(schedOk(wake,bed))return null;
+  const w=toMin(wake),b=toMin(bed),night=x=>x>=1140||x<240;
+  const c=[[w,(b+720)%1440],[(w+720)%1440,b],[b,w],[(w+720)%1440,(b+720)%1440]].map(([x,y])=>({wake:fmtHM(x),bed:fmtHM(y),d:(x-y+1440)%1440,n:night(y)}))
+    .filter(x=>x.d>=240&&x.d<=720).sort((a,z)=>(Math.abs(a.d-480)+(a.n?0:180))-(Math.abs(z.d-480)+(z.n?0:180)));
+  return c[0]?{wake:c[0].wake,bed:c[0].bed}:{wake:'07:00',bed:'23:00'};
+}
+const sched=()=>fixSchedule(P.wake,P.bed)||{wake:P.wake,bed:P.bed};
+const hrs=m=>{const h=Math.round(m/6)/10;return String(h)+' h'};
 const DOW=['dom','lun','mar','mié','jue','vie','sáb'];
 const DOWL=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
 const MES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
@@ -259,6 +272,10 @@ async function pushDel(id){
 }
 function flushAll(){if(mode!=='db'||loadingSeen!==true)return;dirty.forEach(id=>flush(id));dels.forEach(id=>pushDel(id))}
 const saveProfile=()=>save('profile');
+function healSchedule(){
+  if(!P)return false;const f=fixSchedule(P.wake,P.bed);if(!f)return false;
+  P.wake=f.wake;P.bed=f.bed;saveProfile();
+  setTimeout(()=>toast(`Corregí tu horario: despiertas a las ${f.wake} y duermes a las ${f.bed}. Puedes cambiarlo en Ajustes.`,9000),600);return true}
 const saveDay=k=>save('d-'+k);
 const SYNC={ok:'Guardado en tu cuenta de Claude',local:'Guardado solo en este dispositivo',slow:'Conectando con tu cuenta…',err:'Sin conexión: tus cambios están en este dispositivo y se suben al reconectar',full:'Tu espacio de datos está lleno',denied:'No tienes permiso de escritura: los cambios quedan solo en este dispositivo'};
 function setSync(s){syncState=s;const d=$('#dot');d.className='dot'+(s==='ok'?' ok':s==='local'||s==='slow'?'':' err');d.title=SYNC[s]||'';const el=$('#syncTxt');if(el)el.textContent=SYNC[s]||''}
@@ -277,6 +294,7 @@ function applySnap(snap){
     if(legacy&&snap.empty)localIds().forEach(id=>dirty.add(id));
     legacy=false;fresh=false;
     localIds().forEach(id=>{if(!seen.has(id)&&!dirty.has(id)){setDoc(id,null);changed=true}});
+    if(healSchedule())changed=true;
     flushAll();
     if(loading){loading=false;changed=true}
   }
@@ -368,11 +386,11 @@ function reminders(){
   const r=[];if(!P)return r;
   const now=new Date(),k=keyOf(now),d=getDay(k),mins=now.getHours()*60+now.getMinutes(),idx=dayIdx(k);
   if(idx<0||idx>=PLAN_DAYS)return r;
-  const wake=toMin(P.wake),bed=toMin(P.bed);
+  const sc=sched(),wake=toMin(sc.wake),bed=toMin(sc.bed);
   const sleeping=bed===wake?false:bed<wake?(mins>=bed&&mins<wake):(mins>=bed||mins<wake);
-  if(sleeping){r.push({id:k+'dormir2',m:'Ya es tu hora de dormir. Suelta el celular: dormir bien baja el hambre de mañana.'});return r}
+  if(sleeping){r.push({id:k+'dormir2',m:`Ya pasó tu hora de dormir (${sc.bed}). Suelta el celular: dormir bien baja el hambre de mañana.`,aj:1});return r}
   const sinceWake=(mins-wake+1440)%1440,awakeLen=((bed-wake+1440)%1440)||960,toBed=(bed-mins+1440)%1440,G=goalGlasses();
-  if(toBed>0&&toBed<=60)r.push({id:k+'dormir',m:`En ${toBed} min es tu hora de dormir (${P.bed}). Ve apagando pantallas.`});
+  if(toBed>0&&toBed<=60)r.push({id:k+'dormir',m:`En ${toBed} min es tu hora de dormir (${sc.bed}). Ve apagando pantallas.`,aj:1});
   const exp=Math.floor(G*Math.min(1,sinceWake/Math.max(60,awakeLen-60)));
   if(d.water<exp-1)r.push({id:k+'agua'+exp,m:`Vas atrasado con el agua: llevas ${d.water} de ${exp} vasos para esta hora. Tómate uno ahorita.`});
   if(d.sleep==null&&sinceWake<360)r.push({id:k+'sueno',m:'¿Cuántas horas dormiste anoche? Regístralo en Mi día.'});
@@ -445,7 +463,7 @@ function renderRem(r){
   const el=$('#rem');if(!el)return;
   if(P&&dayIdx(todayKey())>=PLAN_DAYS&&!viewKey){el.innerHTML='<div class="note">Completaste el plan. Revisa tu resultado en Progreso; para otra ronda de 8 semanas, cambia el día de inicio en Ajustes.</div>';return}
   const list=remOpen?r:r.slice(0,1);
-  el.innerHTML=list.map(x=>`<div class="note">${esc(x.m)}</div>`).join('')+(r.length>1&&!remOpen?`<button class="link" id="remMore">Ver ${r.length-1} recordatorio${r.length>2?'s':''} más</button>`:'');
+  el.innerHTML=list.map(x=>`<div class="note">${esc(x.m)}${x.aj?'<br><button class="link" data-goaj="2" style="padding-bottom:0">Cambiar mi horario</button>':''}</div>`).join('')+(r.length>1&&!remOpen?`<button class="link" id="remMore">Ver ${r.length-1} recordatorio${r.length>2?'s':''} más</button>`:'');
 }
 function weekSessions(k){const idx=Math.max(0,dayIdx(k)),w=Math.floor(idx/7)*7;let n=0;for(let j=0;j<7;j++)if(getDay(planKey(w+j)).trained)n++;return n}
 
@@ -675,8 +693,9 @@ function fields(p,isOnb){return {
   <div id="goalHint"></div>
   <div class="f"><label for="fDef">Déficit de calorías al día</label><select id="fDef"><option value="300" ${p.def==300?'selected':''}>Ligero: 300 kcal menos (fácil de sostener)</option><option value="500" ${!p.def||p.def==500?'selected':''}>Moderado: 500 kcal menos (recomendado)</option><option value="750" ${p.def==750?'selected':''}>Intenso: 750 kcal menos (más rápido, más hambre)</option></select></div>
   <div class="f"><label>Días que entrenas fuerza (3 a 5)</label><div class="days">${[1,2,3,4,5,6,0].map(i=>`<button type="button" class="chip" data-td="${i}" aria-pressed="${draftTrain.includes(i)}">${DOW[i]}</button>`).join('')}</div></div>`,
- c:`<div class="grid2"><div><label for="fWake">Me despierto a las</label><input id="fWake" type="time" value="${esc(p.wake||'07:00')}"></div>
-    <div><label for="fBed">Me duermo a las</label><input id="fBed" type="time" value="${esc(p.bed||'23:00')}"></div>
+ c:`<div class="grid2"><div><label for="fBed">Me duermo a las (noche)</label><input id="fBed" type="time" value="${esc(p.bed||'23:00')}"></div>
+    <div><label for="fWake">Me despierto a las (mañana)</label><input id="fWake" type="time" value="${esc(p.wake||'07:00')}"></div>
+    <div id="schedHint" style="grid-column:1/-1"></div>
     <div><label for="fWater">Meta de agua al día (ml)</label><input id="fWater" type="number" inputmode="numeric" step="250" value="${p.waterMl||''}" placeholder="Según tu peso"></div>
     <div><label for="fWeigh">Me peso</label><select id="fWeigh"><option value="mes" ${p.weigh!=='finde'?'selected':''}>Cada fin de mes</option><option value="finde" ${p.weigh==='finde'?'selected':''}>Cada fin de semana</option></select></div></div>
   <div class="f"><label for="fExcl">Ingredientes que no como</label><input id="fExcl" value="${esc(typeof p.excl==='string'?p.excl:DEF_EXCL)}" maxlength="200"><p class="small muted" style="margin-top:6px">Separados por comas. Las recetas nunca los usan.</p></div>`}}
@@ -685,6 +704,11 @@ function goalHint(){
   if(!(w0>=30&&w0<=300)){el.innerHTML='';return}
   const safe=w0*Math.pow(.99,8),hard=g>0&&g<safe-.05;
   el.innerHTML=`<p class="hint ${hard?'warn':''}">Meta sana al 1% por semana: <b>${kg(safe)} kg</b> (bajar ${kg(w0-safe)} kg). ${hard?'La tuya va más rápido que eso: es agresiva y cuesta sostenerla. Puedes dejarla, pero considera ajustarla.':g>0?'Tu meta va a un ritmo sano.':'Si dejas la meta vacía, uso esta.'}</p>`;
+}
+function schedHint(){
+  const el=$('#schedHint'),w=$('#fWake'),b=$('#fBed');if(!el||!w||!b||!w.value||!b.value)return;
+  const d=sleepMin(w.value,b.value),bad=!schedOk(w.value,b.value),f=bad?fixSchedule(w.value,b.value):null;
+  el.innerHTML=`<p class="hint ${bad?'warn':''}" style="margin-top:0">${bad?`Con ese horario dormirías ${hrs(d)}. Revisa si pusiste a. m. en lugar de p. m.${f?` ¿Quisiste decir dormir a las ${f.bed} y despertar a las ${f.wake}?`:''}`:`Duermes a las ${esc(b.value)} y despiertas a las ${esc(w.value)}: ${hrs(d)} de sueño.`}</p>`;
 }
 function readProfile(base){
   const v=id=>{const e=$('#'+id);return e?String(e.value).trim():''};
@@ -698,6 +722,7 @@ function readProfile(base){
   const start=v('fStart')||todayKey();if(!isKey(start))return {e:'Revisa el día de inicio.',s:1};
   if(draftTrain.length<3||draftTrain.length>5)return {e:'Elige de 3 a 5 días de fuerza.',s:1};
   const wake=v('fWake')||'07:00',bed=v('fBed')||'23:00';if(wake===bed)return {e:'Tu hora de dormir y la de despertar no pueden ser iguales.',s:2};
+  if(!schedOk(wake,bed))return {e:`Revisa tu horario: con esas horas dormirías ${hrs(sleepMin(wake,bed))}. Checa el a. m. y p. m.`,s:2};
   const wm=parseInt(v('fWater'))||Math.round(w0*35/250)*250;
   return {p:Object.assign({},base||{},{name:(v('fName')||'Maty').slice(0,30),start,w0:Math.round(w0*10)/10,goal:Math.round(goal*10)/10,height,age,sex:v('fSex')||null,def:[300,500,750].includes(+v('fDef'))?+v('fDef'):500,
     train:draftTrain.slice().sort((a,b)=>a-b),wake,bed,waterMl:Math.min(5000,Math.max(1000,Math.round(wm/250)*250)),weigh:v('fWeigh')==='finde'?'finde':'mes',excl:v('fExcl'),weights:(base&&base.weights)||[],created:(base&&base.created)||Date.now()})};
@@ -712,7 +737,7 @@ function renderOnb(){
   o.querySelectorAll('.steps i').forEach((e,i)=>e.classList.toggle('on',i<=onbStep));
   $('#onbT').textContent=['Empecemos contigo','Tu meta de 8 semanas','Tu día a día'][onbStep];
   $('#onbBack').hidden=onbStep===0;$('#onbNext').textContent=onbStep===2?'Arrancar mis 8 semanas':'Siguiente';
-  if(onbStep===1)goalHint();
+  if(onbStep===1)goalHint();if(onbStep===2)schedHint();
 }
 function renderAjustes(){
   draftTrain=Array.isArray(P.train)?P.train.slice():[1,3,5];const f=fields(P,false);
@@ -723,16 +748,16 @@ function renderAjustes(){
   <div class="sec"><h2>Tus datos guardados</h2><p class="small muted" id="syncTxt" style="margin-top:6px"></p>
     <div class="f row"><button class="btn ${resetArm?'warn':'ghost'}" id="reset">${resetArm?'Sí, borrar todo':'Reiniciar el plan desde cero'}</button>${resetArm?'<button class="btn ghost" id="resetNo">Cancelar</button>':''}</div>
     ${resetArm?'<p class="small f">Se borran tus registros, pesos, recetas y favoritas. No se puede deshacer.</p>':''}</div>`;
-  setSync(syncState);goalHint();
+  setSync(syncState);goalHint();schedHint();
 }
 
 /* ---------- eventos ---------- */
 document.addEventListener('toggle',e=>{const t=e.target,k=t&&t.dataset&&t.dataset.k;if(!k)return;if(t.open)openSet.add(k);else openSet.delete(k)},true);
 document.addEventListener('input',e=>{const id=e.target.id,v=e.target.value;
-  if(id==='fW0'||id==='fGoal')goalHint();
+  if(id==='fW0'||id==='fGoal')goalHint();if(id==='fWake'||id==='fBed')schedHint();
   if(id==='mealNote')mealNoteV=v;if(id==='mealKcal')mealKcalV=v;if(id==='photoNote')photoNote=v;if(id==='ingTxt')ingTxt=v});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet){closeSheet();render();return}if(e.key!=='Enter'||e.isComposing)return;const go=e.target&&e.target.dataset&&e.target.dataset.go;if(!go)return;e.preventDefault();const b=document.getElementById(go);if(b&&!b.disabled)b.click()});
-document.addEventListener('change',e=>{if(e.target.id!=='photo')return;const f=e.target.files&&e.target.files[0];if(!f)return;
+document.addEventListener('change',e=>{if(e.target.id==='fWake'||e.target.id==='fBed'){schedHint();return}if(e.target.id!=='photo')return;const f=e.target.files&&e.target.files[0];if(!f)return;
   if(IMG&&IMG.maxInputBytes&&f.size>IMG.maxInputBytes){photoErr='La foto es muy pesada. Intenta con otra.';renderSheet();return}
   if(photoCtl)photoCtl.abort();clearPhoto();photoFile=f;photoURL=URL.createObjectURL(f);renderSheet()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushAll();else tick()});
@@ -746,6 +771,7 @@ document.addEventListener('click',e=>{
   if('close' in ds){closeSheet();render();return}
   if(ds.v){if(!(ds.v==='hoy'||ds.v==='comer'))viewKey=null;resetArm=false;show(ds.v);return}
   if(ds.seg){const [t,v]=ds.seg.split(':');sub[t]=v;render();return}
+  if(ds.goaj&&P){openSet.add('aj'+ds.goaj);viewKey=null;show('ajustes');const a=$('#aj'+ds.goaj);if(a&&a.scrollIntoView)a.scrollIntoView({block:'start'});return}
   if(ds.open){openSheet(ds.open);return}
   if(!P){ /* bienvenida */
     if(ds.td)return toggleTrain(b);
@@ -820,11 +846,11 @@ async function boot(){
   const hasClaude=!!(window.claude&&window.claude.use);
   loading=hasClaude&&!P;
   render();setInterval(tick,60000);tick();
-  if(!hasClaude){setSync('local');return}
+  if(!hasClaude){setSync('local');if(healSchedule())render();return}
   setSync('slow');
   window.claude.use('sample').then(async sm=>{if(!sm)return;SAMPLE=sm;const lim=await sm.limits().catch(()=>null);IMG=lim&&lim.images&&lim.images.maxCount>0?lim.images:null;
     if(sheet==='foto'&&!photoBusy)renderSheet();if(P&&view==='cocina'&&!typing())render()}).catch(()=>{});
-  const giveUp=()=>{if(loading){loading=false;loadingSeen=false;render()}};
+  const giveUp=()=>{if(loadingSeen===null)loadingSeen=false;if(mode!=='db'&&healSchedule()&&!typing())render();if(loading){loading=false;render()}};
   try{
     const [db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);
     const uid=db&&user?await user.id():null;
