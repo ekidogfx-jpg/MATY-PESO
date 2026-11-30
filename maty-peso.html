@@ -150,6 +150,8 @@ textarea{font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--
 .wait i{width:18px;height:18px;border-radius:50%;border:3px solid var(--g2);border-top-color:var(--g);animation:spin 1s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 .err{color:var(--chile);font-size:14px;margin:10px 0 0}
+.bar{height:14px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;border-radius:99px}
 @media(min-width:760px){.hero{grid-template-columns:260px minmax(0,1fr);align-items:start}.ringbox{width:240px}}
 @media(max-width:480px){.grid2{grid-template-columns:minmax(0,1fr)}.signs{grid-template-columns:minmax(0,1fr)}}
 </style>
@@ -295,7 +297,7 @@ function reminders(){
   if(d.water<exp-1)r.push({id:'agua'+exp,c:'blue',m:`Vas atrasado con el agua: llevas ${d.water} de ${exp} vasos para esta hora. Tómate uno ahorita.`});
   if(d.sleep==null&&sinceWake<360)r.push({id:'sueno',c:'blue',m:'¿Cuántas horas dormiste anoche? Regístralo abajo.'});
   if(isTrain(k)&&!d.trained&&sinceWake>=240)r.push({id:'fuerza',c:'',m:'Hoy toca tu rutina de fuerza. Cuando la termines, márcala.'});
-  const lastW=(P.weights||[]).map(w=>w.k).sort().pop();
+  const lastW=[P.start,...(P.weights||[]).map(w=>w.k)].sort().pop();
   const recent=lastW&&diffDays(parseKey(lastW),now)<5;
   const last=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
   const wd=now.getDay();
@@ -318,7 +320,7 @@ let tt;function toast(m,ms=3000){const t=$('#toast');t.textContent=m;t.hidden=fa
 function show(v){view=v;render()}
 function render(){
   if(!P){$('#tabs').hidden=true;for(const s of VIEWS)$('#v-'+s).hidden=true;$('#v-onb').hidden=false;$('#when').textContent='';renderOnb();return}
-  $('#tabs').hidden=false;$('#v-onb').hidden=true;
+  $('#tabs').hidden=false;$('#v-onb').hidden=true;{const o=$('#v-onb');if(o.innerHTML){o.innerHTML='';o.dataset.done=''}}
   if($('#v-'+view).hidden)for(const s of VIEWS)$('#v-'+s).hidden=s!==view;
   document.querySelectorAll('#tabs button').forEach(b=>{if(b.dataset.v===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   const i=dayIdx(todayKey());
@@ -352,6 +354,7 @@ function renderHoy(){
       <div id="rem"></div></div>
   </div>
   ${!P.height?`<div class="card" style="background:var(--g2)"><h2>¿Cuánto mides?</h2><p class="small" style="margin:4px 0 10px">Con tu altura calculo tu IMC y tu referencia de calorías.</p><div class="row"><input id="qHeight" type="number" inputmode="numeric" min="120" max="230" placeholder="Altura en cm" style="flex:1 1 9em;width:auto"><button class="btn" id="qHeightSave">Guardar</button></div></div>`:''}
+  ${defCard(k,d)}
   <div class="card"><div class="row" style="justify-content:space-between"><h2>Agua</h2><span class="muted small">${(d.water*.25).toFixed(2).replace(/\.?0+$/,'')} L de ${(G*.25).toFixed(2).replace(/\.?0+$/,'')} L</span></div>
     <div class="drops">${drops}</div>
     <div class="row" style="margin-top:12px"><button class="btn" id="w+" style="background:var(--agua)">+ 1 vaso (250 ml)</button><button class="btn ghost" id="w-">Quitar uno</button><span class="big" style="margin-left:auto;color:var(--agua)">${d.water}/${G}</span></div></div>
@@ -369,6 +372,16 @@ function renderHoy(){
   <div class="card" style="background:var(--g2)"><p class="msg" style="margin:0">${esc(msg)}</p><p class="small muted" style="margin:8px 0 0">Pilar 7: paciencia y compasión</p></div>`;
   if(!viewKey)renderRem(reminders());
 }
+function defCard(k,d){
+  if(!P.height)return '';const I=kcalInfo();
+  if(!I)return `<div class="card"><h2>Déficit de calorías</h2><p class="small" style="margin:4px 0 10px">Para calcular tu déficit me faltan tu edad y tu sexo.</p><div class="row"><input id="qAge" type="number" inputmode="numeric" min="14" max="90" placeholder="Edad" style="flex:1 1 6em;width:auto"><select id="qSex" style="flex:1 1 8em;width:auto"><option value="">Sexo</option><option value="h">Hombre</option><option value="m">Mujer</option></select><button class="btn" id="qAgeSave">Guardar</button></div></div>`;
+  const eat=dayKcal(d),left=I.target-eat,pct=Math.min(100,eat/I.target*100),n=d.meals.filter(m=>m.kcal).length;
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h2>Déficit de hoy</h2><span class="small muted">Meta ${fmtN(I.target)} kcal</span></div>
+  <div class="bar"><i style="width:${pct}%;background:${left<0?'var(--chile)':'var(--g)'}"></i></div>
+  <p class="big" style="margin:12px 0 0;font-size:28px;color:${left<0?'var(--chile)':'var(--ink)'}">${left>=0?'Te quedan '+fmtN(left)+' kcal':'Te pasaste '+fmtN(-left)+' kcal'}</p>
+  <p class="small muted" style="margin:6px 0 0">${left<0?'No pasa nada: un día no rompe el plan. Mañana sigues. ':''}Comido: ${fmtN(eat)} kcal en ${n} comida${n===1?'':'s'} · Mantenimiento ~${fmtN(I.tdee)} · Déficit −${fmtN(I.def)} kcal</p>
+  ${eat===0?'<p class="small" style="margin:8px 0 0">Registra tus comidas con foto o con sus kcal en Comer para que cuente.</p>':''}</div>`;
+}
 function renderRem(r){const el=$('#rem');if(!el)return;el.innerHTML=r.length?r.map(x=>`<div class="rem ${x.c}"><span>${esc(x.m)}</span></div>`).join(''):`<div class="rem green"><span>Todo al día. Sigue así.</span></div>`}
 function weekSessions(k){const idx=Math.max(0,dayIdx(k)),ws=addDays(parseKey(P.start),Math.floor(idx/7)*7);let n=0;for(let j=0;j<7;j++)if(getDay(keyOf(addDays(ws,j))).trained)n++;return n}
 
@@ -380,9 +393,12 @@ let photoFile=null,photoURL=null,photoRes=null,photoBusy=false,photoErr='',photo
 function lastWeight(){const ws=[...(P.weights||[])].sort((a,b)=>a.k<b.k?-1:1);return ws.length?ws[ws.length-1].kg:P.w0}
 function bmi(){return P&&P.height?lastWeight()/((P.height/100)**2):null}
 const bmiCat=b=>b<18.5?'bajo peso':b<25?'peso saludable':b<30?'sobrepeso':'obesidad';
-function kcalRef(){if(!P||!P.height||!P.age||!P.sex)return null;const w=lastWeight();
-  const bmr=10*w+6.25*P.height-5*P.age+(P.sex==='h'?5:-161),tdee=bmr*1.375,def=Math.min(750,w*11);
-  return Math.round(Math.max(bmr,tdee-def)/50)*50}
+function kcalInfo(){if(!P||!P.height||!P.age||!P.sex)return null;const w=lastWeight();
+  const bmr=10*w+6.25*P.height-5*P.age+(P.sex==='h'?5:-161),tdee=bmr*(P.train.length>=4?1.465:1.375);
+  const target=Math.round(Math.max(bmr,tdee-(P.def||500))/50)*50,tdeeR=Math.round(tdee/50)*50;
+  return {bmr:Math.round(bmr),tdee:tdeeR,target,def:tdeeR-target}}
+const kcalRef=()=>{const i=kcalInfo();return i?i.target:null};
+const fmtN=n=>Math.round(n).toLocaleString('es-MX');
 const dayKcal=d=>d.meals.reduce((a,m)=>a+(+m.kcal||0),0);
 function errCopy(e){return ({not_granted:'No diste permiso para usar Claude desde la app. Actívalo en el menú de permisos del artifact.',rate_limited:'Muchas consultas seguidas. Espera un momento y vuelve a intentar.',image_rejected:'No pude leer esa foto. Intenta con otra.',images_unavailable:'Aquí no se pueden mandar fotos. Abre la app desde Claude.',invalid_json:'No me salió bien la respuesta. Intenta de nuevo.',empty_completion:'No me salió bien la respuesta. Intenta de nuevo.',refused:'Claude no pudo responder eso. Intenta con otra foto o texto.',session_expired:'Tu sesión expiró. Recarga la página.'})[e&&e.code]||'No se pudo conectar con Claude. Intenta de nuevo.'}
 const num=(x,d=0)=>{const n=Number(x);return isFinite(n)?Math.round(n):d};
@@ -392,7 +408,7 @@ function renderComer(){
   $('#v-comer').innerHTML=`
   ${viewKey?`<div class="editing"><span>Editando el ${fmtDate(k)}</span><button id="backToday">Volver a hoy</button></div>`:''}
   <div class="pausa"><h2>Pausa de 30 segundos</h2><p style="margin:6px 0 14px">Antes de comer: respira y pregúntate si es hambre de estómago o de emociones. Sin culpa, solo curiosidad.</p><button class="btn" id="startPausa">Empezar la pausa</button></div>
-  <div class="card"><div class="row" style="justify-content:space-between"><h2>Foto de tu comida</h2>${tot?`<span class="small muted">Hoy: <b style="color:var(--ink)">${tot} kcal</b>${ref?' de ~'+ref:''}</span>`:''}</div>
+  <div class="card"><div class="row" style="justify-content:space-between"><h2>Foto de tu comida</h2>${tot||ref?`<span class="small muted">Hoy: <b style="color:var(--ink)">${fmtN(tot)} kcal</b>${ref?' · '+(ref-tot>=0?'te quedan '+fmtN(ref-tot):'te pasaste '+fmtN(tot-ref)):''}</span>`:''}</div>
     <p class="muted small" style="margin:4px 0 0">Tómale foto a lo que cocinaron en tu casa y te doy un cálculo aproximado de calorías.</p>
     ${!SAMPLE||!IMG?`<p class="small" style="margin:10px 0 0">Para usar fotos, abre la app desde Claude y permite que use Claude.</p>`:`
     <div class="row" style="margin-top:12px"><span class="btn filebtn">${photoFile?'Cambiar foto':'Tomar o subir foto'}<input type="file" id="photo" accept="${esc(IMG.mediaTypes.join(','))}"></span></div>
@@ -550,7 +566,9 @@ function renderProg(){
     <div class="stat"><b>${past.filter(k=>getDay(k).trained).length}</b><span>Entrenamientos de ${Math.round(P.train.length*8)}</span></div>
     <div class="stat"><b>${checks}</b><span>Pausas antes de comer</span></div>
     ${bmi()?`<div class="stat"><b>${bmi().toFixed(1)}</b><span>IMC · ${bmiCat(bmi())}</span></div>`:''}
-    ${kcalRef()?`<div class="stat"><b>~${kcalRef()}</b><span>kcal al día de referencia</span></div>`:''}
+    ${(()=>{const I=kcalInfo();if(!I)return '';const ks=past.map(k=>dayKcal(getDay(k))).filter(x=>x>0);if(!ks.length)return `<div class="stat"><b>${fmtN(I.target)}</b><span>Tu meta de kcal al día</span></div>`;
+      const defs=ks.map(x=>I.tdee-x),avgD=defs.reduce((a,b)=>a+b,0)/defs.length,sum=defs.reduce((a,b)=>a+b,0);
+      return `<div class="stat"><b style="color:${avgD>=0?'var(--g)':'var(--chile)'}">${avgD>=0?'−':'+'}${fmtN(Math.abs(avgD))}</b><span>Déficit promedio al día (${ks.length} día${ks.length>1?'s':''} con registro)</span></div><div class="stat"><b>${sum>=0?'≈ '+kg(sum/7700):'0.0'} kg</b><span>Grasa estimada por tu déficit</span></div>`})()}
   </div>${topEmo?`<p class="small" style="margin:12px 0 0">Tu hambre emocional aparece más con <b>${EMO[topEmo[0]][0].toLowerCase()}</b> (${topEmo[1]} vez${topEmo[1]>1?'es':''}). ${EMO[topEmo[0]][1]}</p>`:''}</div>`;
   drawW();
 }
@@ -597,6 +615,7 @@ function profileForm(p,isOnb){
     <div><label for="fWater">Meta de agua al día (ml)</label><input id="fWater" type="number" step="250" min="1000" max="5000" value="${p.waterMl||''}" placeholder="Se calcula con tu peso"></div>
     <div><label for="fWeigh">Me peso</label><select id="fWeigh"><option value="mes" ${p.weigh!=='finde'?'selected':''}>Cada fin de mes</option><option value="finde" ${p.weigh==='finde'?'selected':''}>Cada fin de semana</option></select></div>
   </div>
+  <div style="margin-top:14px"><label for="fDef">Déficit de calorías al día</label><select id="fDef"><option value="300" ${p.def==300?'selected':''}>Ligero: −300 kcal (fácil de sostener)</option><option value="500" ${!p.def||p.def==500?'selected':''}>Moderado: −500 kcal (recomendado)</option><option value="750" ${p.def==750?'selected':''}>Intenso: −750 kcal (más rápido, más hambre)</option></select></div>
   <div style="margin-top:14px"><label for="fExcl">No como (las recetas nunca los usan)</label><input id="fExcl" value="${esc(p.excl!=null?p.excl:DEF_EXCL)}" maxlength="200"></div>
   <div class="row" style="margin-top:18px"><button class="btn" id="saveProf">${isOnb?'Arrancar mis 8 semanas':'Guardar cambios'}</button></div>
   <p class="small" id="profErr" style="color:var(--chile)"></p>`;
@@ -616,7 +635,7 @@ function readProfile(base){
   let goal=parseFloat($('#fGoal').value);if(!(goal>0))goal=Math.round(w0*Math.pow(.99,8)*10)/10;
   if(goal>=w0)return 'La meta debe ser menor a tu peso actual.';
   const wm=parseInt($('#fWater').value)||Math.round(w0*35/250)*250;
-  return Object.assign({},base,{name:$('#fName').value.trim()||'Maty',start:$('#fStart').value||todayKey(),w0,goal,train:tr.slice().sort(),wake:$('#fWake').value||'07:00',bed:$('#fBed').value||'23:00',waterMl:Math.min(5000,Math.max(1000,wm)),weigh:$('#fWeigh').value,height,age,sex:$('#fSex').value||null,excl:$('#fExcl').value.trim(),weights:(base&&base.weights)||[]});
+  return Object.assign({},base,{name:$('#fName').value.trim()||'Maty',start:$('#fStart').value||todayKey(),w0,goal,train:tr.slice().sort(),wake:$('#fWake').value||'07:00',bed:$('#fBed').value||'23:00',waterMl:Math.min(5000,Math.max(1000,wm)),weigh:$('#fWeigh').value,height,age,sex:$('#fSex').value||null,def:parseInt($('#fDef').value)||500,excl:$('#fExcl').value.trim(),weights:(base&&base.weights)||[]});
 }
 function renderOnb(){
   if($('#v-onb').dataset.done)return;$('#v-onb').dataset.done=1;draftTrain=[1,3,5];
@@ -662,7 +681,8 @@ document.addEventListener('click',e=>{
   if(b.dataset.rt){recTab=b.dataset.rt;renderCocina();return}
   if(b.dataset.fav){const ref=b.dataset.fav,r=recByRef(ref);if(!r)return;const i=FAVS.findIndex(f=>f.nombre===r.nombre);
     if(i>=0)FAVS.splice(i,1);else FAVS.push(JSON.parse(JSON.stringify(r)));FAVS=FAVS.slice(-40);save('favs',{items:FAVS});renderCocina();toast(i>=0?'Quitada de favoritas.':'Guardada en favoritas.');return}
-  if(id==='qHeightSave'){const h=parseInt($('#qHeight').value);if(!(h>=120&&h<=230)){toast('Escribe tu altura en cm (ej. 175).');return}P.height=h;saveProfile();render();toast('Listo. Agrega edad y sexo en Ajustes para tu referencia de calorías.',5000);return}
+  if(id==='qAgeSave'){const a=parseInt($('#qAge').value),sx=$('#qSex').value;if(!(a>=14&&a<=90)||!sx){toast('Escribe tu edad y elige tu sexo.');return}P.age=a;P.sex=sx;if(!P.def)P.def=500;saveProfile();render();toast('Listo: tu meta es '+fmtN(kcalRef())+' kcal al día. Puedes cambiar el nivel de déficit en Ajustes.',6000);return}
+  if(id==='qHeightSave'){const h=parseInt($('#qHeight').value);if(!(h>=120&&h<=230)){toast('Escribe tu altura en cm (ej. 175).');return}P.height=h;saveProfile();render();toast('Listo. Ahora completa tu edad y sexo para tu déficit.',5000);return}
   if(b.dataset.ms){mealSel[b.dataset.ms]=!mealSel[b.dataset.ms];renderComer();return}
   if(b.dataset.if){ideaF=b.dataset.if;renderComer();return}
   if(id==='addMeal'){if(!Object.values(mealSel).some(Boolean)){toast('Marca al menos qué llevaba tu comida.');return}
